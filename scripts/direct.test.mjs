@@ -1730,7 +1730,12 @@ test('适配器：直连模式带工具时走 ACP 原生工具桥接运行器（
   assert.equal(directRunnerCalls, 0)
   assert.equal(calls.length, 1)
   assert.match(calls[0].prompt, /MCP 服务器 dsh-tools/)
-  assert.match(calls[0].prompt, /mcp__acp_\*__/)
+  // 工具名模板里的通配符只能作为占位说明，不能被模型原样当作函数名调用。
+  assert.match(calls[0].prompt, /mcp__acp_<会话哈希>__<工具名>/)
+  assert.match(calls[0].prompt, /禁止原样调用带 \* 或 < > 的名称/)
+  assert.match(calls[0].prompt, /tool_search/)
+  assert.match(calls[0].prompt, /execute_defer_tool/)
+  assert.match(calls[0].prompt, /绝对不要直接调用搜索结果里不带 mcp__acp_ 前缀的同名内置工具/)
   assert.match(calls[0].prompt, /豆包内置的 Shell\/Bash\/终端/)
   assert.match(calls[0].prompt, /会话模式：DSH 原生工具托管/)
   assert.match(calls[0].prompt, /过程说明要求/, '原生桥接模式的 Task 会话不透出隐藏思维链，应沿用「💭」过程旁白')
