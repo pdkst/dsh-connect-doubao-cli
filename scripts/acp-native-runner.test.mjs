@@ -208,6 +208,13 @@ test('ACP 原生桥接：模型退回豆包内置工具时转发过程卡片，M
     onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'mcp-wrapper', title: '已使用mcp__acp_x__bash执行命令', kindName: 'read', status: 'completed', text: 'done' })
     onActivity({ kind: 'tool-activity', phase: 'call', toolCallId: 'search-1', title: '搜索相关工具', kindName: 'other', status: 'in_progress', text: '' })
     onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'search-1', title: '搜索相关工具', kindName: 'other', status: 'completed', text: '' })
+    // 新版 CLI 的内部工具发现 / MCP 调度事件（标题不再带 mcp__ 前缀）：同样不应透出为过程卡片
+    onActivity({ kind: 'tool-activity', phase: 'call', toolCallId: 'related-1', title: '正在使用相关工具', kindName: 'other', status: 'in_progress', text: '' })
+    onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'related-1', title: '已使用相关工具', kindName: 'other', status: 'completed', text: '' })
+    onActivity({ kind: 'tool-activity', phase: 'call', toolCallId: 'related-2', title: '正在使用相关工具', kindName: 'other', status: 'in_progress', text: '' })
+    onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'related-2', title: '已使用相关工具', kindName: 'other', status: 'completed', text: '' })
+    onActivity({ kind: 'tool-activity', phase: 'call', toolCallId: 'search-2', title: '查找合适的工具', kindName: 'other', status: 'in_progress', text: '' })
+    onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'search-2', title: '查找合适的工具', kindName: 'other', status: 'completed', text: '' })
     // 豆包内置工具调用：占位标题的 call 应由第一条有意义的更新提升为过程卡片
     onActivity({ kind: 'tool-activity', phase: 'call', toolCallId: 'builtin-1', title: '继续处理任务中', kindName: 'read', status: 'in_progress', text: '' })
     onActivity({ kind: 'tool-activity', phase: 'update', toolCallId: 'builtin-1', title: '查看仓库提交历史', kindName: 'read', status: 'in_progress', text: '' })
