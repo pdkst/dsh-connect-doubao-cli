@@ -64,8 +64,9 @@ function createFakeAcpFactory(handler) {
       env,
       closed: false,
       touches: 0,
-      model: '',
-      effort: '',
+      // --model / --effort 随启动参数传入，session/new 会应用启动设置；不再依赖 setModel/setEffort
+      model: options.model ?? '',
+      effort: options.effort ?? '',
       promptText: '',
       toolNames: undefined,
       activity: [],

@@ -189,3 +189,23 @@ test('openAcpSession：setModel 切到未知模型时抛出 ACP 错误', async (
     session.close()
   }
 })
+
+
+test('openAcpSession：ACP 错误时把最近 CLI stderr 交给 warn（保留 Access denied 等失败诊断）', async () => {
+  const warnings = []
+  const session = await openAcpSession({
+    command: FAKE_SERVER,
+    cwd: process.cwd(),
+    model: 'unknown-model',
+    timeoutMs: 8000,
+    log: { warn: message => warnings.push(String(message)) },
+  })
+  try {
+    await assert.rejects(() => session.start(), /Unknown model/)
+    assert.ok(warnings.some(line => line.includes('ACP 请求 session/new 返回错误：Unknown model')), warnings.join('\n'))
+    assert.ok(warnings.some(line => line.includes('最近 CLI stderr')), warnings.join('\n'))
+    assert.ok(warnings.some(line => line.includes('fake-cli-diag: model unavailable')), warnings.join('\n'))
+  } finally {
+    session.close()
+  }
+})

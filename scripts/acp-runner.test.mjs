@@ -70,7 +70,7 @@ async function withFakeAcpLog(fn) {
   }
 }
 
-test('createAcpRunner：把 task.model / task.effort 传给 doubao acp serve 并显式设置到会话', async () => {
+test('createAcpRunner：把 task.model / task.effort 传给 doubao acp serve，不在 session/new 后再发 set_model', async () => {
   await withFakeAcpLog(async (read) => {
     const config = normalizeConfig({ transport: 'acp', toolBridgeEnabled: false, cliPath: FAKE_SERVER, concurrency: 1 })
     const runner = createAcpRunner({ getConfig: () => config, log: { warn: () => {} } })
@@ -88,17 +88,11 @@ test('createAcpRunner：把 task.model / task.effort 传给 doubao acp serve 并
     assert.equal(argv[argv.indexOf('--effort') + 1], 'high')
     const requests = entries.filter(e => e.type === 'request')
     const methods = requests.map(e => e.method)
-    assert.ok(methods.indexOf('session/set_model') > methods.indexOf('session/new'))
-    assert.ok(methods.indexOf('session/prompt') > methods.indexOf('session/set_model'))
-    assert.deepEqual(requests.find(e => e.method === 'session/set_model').params, {
-      sessionId: 'sess-1',
-      modelId: 'person-deepseek-v4-1-flash-261017',
-    })
-    assert.deepEqual(requests.find(e => e.method === 'session/set_config_option').params, {
-      sessionId: 'sess-1',
-      configId: 'effort',
-      value: 'high',
-    })
+    // 回归：model/effort 已随启动参数传入并由 session/new 应用；多余的 set_model 会重新校验模型可用性，
+    // 偶发 permission_denied 会把整轮变成 ACP -32603 Access denied.，因此不应再发送。
+    assert.equal(methods.includes('session/set_model'), false)
+    assert.equal(methods.includes('session/set_config_option'), false)
+    assert.ok(methods.indexOf('session/prompt') > methods.indexOf('session/new'))
   })
 })
 
@@ -118,15 +112,11 @@ test('createAcpRunner：每轮新建会话（session/new），不发送 session/
     const methods = requests.map(e => e.method)
     assert.ok(methods.includes('session/new'))
     assert.equal(methods.includes('session/load'), false)
-    assert.deepEqual(requests.find(e => e.method === 'session/set_model').params, {
-      sessionId: 'sess-1',
-      modelId: 'person-kimi-k3-1-pro-261111',
-    })
-    assert.deepEqual(requests.find(e => e.method === 'session/set_config_option').params, {
-      sessionId: 'sess-1',
-      configId: 'effort',
-      value: 'max',
-    })
+    const argv = read().find(e => e.type === 'argv').argv
+    assert.equal(argv[argv.indexOf('--model') + 1], 'person-kimi-k3-1-pro-261111')
+    assert.equal(argv[argv.indexOf('--effort') + 1], 'max')
+    assert.equal(methods.includes('session/set_model'), false)
+    assert.equal(methods.includes('session/set_config_option'), false)
   })
 })
 
@@ -153,18 +143,19 @@ function cordisLikeLogger(warnings) {
 }
 
 test('createAcpRunner：logger 方法依赖 this 时，warn 不会抛 this is not a function', async () => {
-  const config = normalizeConfig({ transport: 'acp', toolBridgeEnabled: false, cliPath: FAKE_SERVER, concurrency: 1 })
+  const { tmpdir } = await import('node:os')
+  const config = normalizeConfig({ transport: 'acp', toolBridgeEnabled: false, cliPath: join(tmpdir(), 'doubao-cli-not-installed-for-test'), concurrency: 1 })
   const warnings = []
   const logger = cordisLikeLogger(warnings)
   const runner = createAcpRunner({ getConfig: () => config, log: logger })
   const result = await runner.runTask({
     prompt: 'hello',
     model: 'person-deepseek-v4-1-flash-261017',
-    effort: 'ultra',
+    effort: 'high',
     onText: () => {},
     onActivity: () => {},
   })
-  assert.equal(result.ok, true, '设置强度失败只告警、不中断本轮')
-  assert.ok(warnings.some(line => /ACP 设置推理强度失败/.test(line)), '应记录真实警告而不是 this is not a function')
+  assert.equal(result.ok, false)
+  assert.ok(warnings.some(line => /ACP/.test(line)), '应记录 ACP 启动失败的真实警告')
   assert.equal(warnings.some(line => /this is not a function/.test(line)), false)
 })

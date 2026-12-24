@@ -13,7 +13,10 @@ import test from 'node:test'
 import { computeAidSign, createDirectAuth, saixEncode, signPassportParams } from '../lib/direct-auth.js'
 import { buildCliSessionEntropy, loadCliSession, parseCliAuthStatus, parseCliSession } from '../lib/cli-session.js'
 import {
+  DIRECT_CLI_USER_AGENT,
+  buildCliUserAgent,
   buildCompletionPayload,
+  buildChatQueryParams,
   createDirectClient,
   effortFromNumber,
   effortToNumber,
@@ -270,10 +273,17 @@ test('buildCompletionPayload：模型、强度与参数写入 option.model_confi
     model,
     effort: 'high',
     device: { deviceId: '7000000000000001', fp: 'verify_7000000000000001' },
+    workspace: '/tmp/doubao-work',
     now: 1700000000000,
   })
   assert.equal(payload.client_meta.bot_id, '7338286299411103781')
-  assert.match(payload.client_meta.local_conversation_id, /^local_/)
+  assert.match(payload.client_meta.local_conversation_id, /^cli-[0-9a-f]{16}$/)
+  assert.equal(payload.client_meta.last_message_index, 0)
+  assert.deepEqual(payload.client_meta.local_permissions, [])
+  assert.equal(payload.option.unique_key, payload.client_meta.local_conversation_id)
+  assert.deepEqual(payload.user_context, [])
+  assert.equal('chat_ability' in payload, false)
+  assert.equal(payload.ext.fp, undefined)
   assert.equal(payload.messages.length, 1)
   assert.equal(payload.messages[0].content_block[0].block_type, 10000)
   assert.equal(payload.messages[0].content_block[0].content.text_block.text, '你好')
@@ -289,13 +299,47 @@ test('buildCompletionPayload：模型、强度与参数写入 option.model_confi
   assert.equal(option.conversation_init_ext.model_item_key, 'seed-2-2-preview')
   assert.equal(option.conversation_init_ext.reasoning_effort, '5')
   assert.equal(option.conversation_init_ext.mode_id, '0')
+  const initTaskParam = JSON.parse(option.conversation_init_ext.agent_task_param)
+  assert.equal(initTaskParam.runtime_type, 2)
+  assert.equal(initTaskParam.local_app_id, '1072024')
+  assert.equal(initTaskParam.local_device_id, '7000000000000001')
+  assert.equal(initTaskParam.workspace, '/tmp/doubao-work')
+  // 与 CLI w6 一致：option.general_task_param 是对象，ext.general_task_param 是同一对象的 JSON 字符串
+  assert.equal(option.support_lazy_fetch_stream, true)
+  assert.equal(option.is_select_text, false)
+  assert.equal(option.message_storage_type, 0)
+  assert.deepEqual(option.related_deleted_message_ids, {})
+  assert.deepEqual(option.connector_info_list, [])
+  assert.deepEqual(option.recovery_option, { is_recovery: false, req_create_time_sec: 1700000000, append_sse_event_scene: 0 })
+  assert.equal('conversation_init_option' in option, false)
+  assert.equal('action_bar_skill_id' in option, false)
+  assert.equal('is_ai_playground' in option, false)
+  assert.equal(option.general_task_param.runtime_type, 2)
+  assert.deepEqual(option.general_task_param.thread_local_message_id, [payload.messages[0].local_message_id])
+  assert.equal(option.general_task_param.client_option.workspace, '/tmp/doubao-work')
+  assert.deepEqual(option.general_task_param.client_option.shared_folder_path, ['/tmp/doubao-work'])
+  assert.equal(JSON.parse(option.general_task_param.task_input_json).schema_version, 1)
+  assert.equal(typeof payload.ext.general_task_param, 'string')
+  assert.deepEqual(JSON.parse(payload.ext.general_task_param), option.general_task_param)
+  assert.deepEqual(payload.ext, {
+    is_acp: 'false',
+    use_deep_think: '12',
+    agent_mode: '2',
+    general_task_param: JSON.stringify(option.general_task_param),
+    sub_conv_firstmet_type: '1',
+  })
+  assert.deepEqual(payload.messages[0].content_block[0], {
+    block_type: 10000,
+    block_id: payload.messages[0].content_block[0].block_id,
+    parent_id: '',
+    content: { text_block: { text: '你好' } },
+  })
   assert.equal(option.aggregate_params.model_item_key, 'seed-2-2-preview')
   assert.equal(option.aggregate_params.mode_id, '0')
   assert.equal(option.aggregate_params.agent_mode, '2')
   assert.equal(option.aggregate_params.reasoning_effort, '5')
   assert.equal(option.aggregate_params.provider_id, 'volc')
   assert.equal(payload.ext.use_deep_think, '12')
-  assert.equal(payload.ext.fp, 'verify_7000000000000001')
 
   // 未指定强度：三个位置都不带 reasoning_effort
   const noEffort = buildCompletionPayload({ text: 'hi', model: { id: 'm1' } })
@@ -378,18 +422,37 @@ test('createDirectClient.runTask：真实 SSE 解析思考块与正文，并带�
   assert.match(url, /\/chat\/completion\?/)
   assert.match(url, /aid=1072024/)
   assert.match(url, /pkg_type=inhouse_version/)
-  assert.match(url, /pc_version=3\.50\.3/)
+  assert.match(url, /pc_version=2\.41\.1/)
+  assert.match(url, /doubao_pc_version=2\.41\.1/)
+  assert.match(url, /runtime_version=3\.50\.3/)
+  assert.match(url, /chromium_version=147\.0\.7727\.149/)
+  assert.match(url, /tz_name=/)
+  assert.match(url, /fp=verify_7000000000000001/)
+  const parsedUrl = new URL(url)
+  assert.equal(parsedUrl.searchParams.get('doubao_device_platform'), 'desktop')
+  assert.equal(parsedUrl.searchParams.get('web_platform'), 'desktop')
+  assert.equal(parsedUrl.searchParams.get('os'), process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux')
+  assert.equal(parsedUrl.searchParams.get('os_arch'), process.arch === 'x64' ? 'x64' : process.arch)
+  assert.ok(parsedUrl.searchParams.get('os_version') !== '')
   assert.equal(init.method, 'POST')
   assert.equal(init.headers.cookie, 'sessionid=abc; passport_csrf_token=csrf123')
   assert.equal(init.headers['x-tt-passport-csrf-token'], undefined)
-  assert.equal(init.headers['user-agent'], 'DoubaoCli/3.50.3')
+  assert.equal(init.headers['user-agent'], DIRECT_CLI_USER_AGENT)
+  assert.match(init.headers['user-agent'], /^Mozilla\/5\.0 .*Chrome\/147\.0\.0\.0 Safari\/537\.36 DoubaoCli\/2\.41\.1$/)
+  assert.equal(init.headers.accept, 'text/event-stream')
+  assert.equal(init.headers['content-type'], 'application/json')
   assert.equal(init.headers['agw-js-conv'], 'str')
+  assert.equal(init.headers.origin, undefined)
+  assert.equal(init.headers.referer, undefined)
   const body = JSON.parse(init.body)
   assert.equal(body.messages[0].content_block[0].content.text_block.text, '你好')
   assert.equal(body.option.model_config.model_item_key, 'seed-2-2-preview')
   assert.equal(body.option.model_config.reasoning_effort, 5)
   assert.equal(body.option.aggregate_params.provider_id, 'volc')
   assert.equal(body.ext.use_deep_think, '12')
+  assert.equal(body.ext.agent_mode, '2')
+  assert.equal(body.ext.is_acp, 'false')
+  assert.equal(body.option.general_task_param.action, 0)
 })
 
 test('createDirectClient.runTask：登录失效 JSON 响应转成可操作的登录提示', async () => {
@@ -785,7 +848,111 @@ test('createDirectClient.fetchModels：带 Cookie 请求 brief_list 并解析模
   assert.match(calls[0].url, /\/alice\/slot\/action_bar_v3\/brief_list\?/)
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.headers.cookie, 'sessionid=abc; passport_csrf_token=csrf')
+  assert.equal(calls[0].init.headers['user-agent'], DIRECT_CLI_USER_AGENT)
+  assert.equal(calls[0].init.headers.origin, undefined)
   assert.equal(JSON.parse(calls[0].init.body).bot_id, '7338286299411103781')
+  assert.match(calls[0].url, /pc_version=2\.41\.1/)
+  assert.match(calls[0].url, /aid=1072024/)
+})
+
+test('buildCliUserAgent / buildChatQueryParams：CLI 2.41.1 原生 UA 模板与 query 字段', () => {
+  const macUa = buildCliUserAgent({ platform: 'darwin' })
+  assert.equal(macUa, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 DoubaoCli/2.41.1')
+  const params = buildChatQueryParams({ deviceId: '7000000000000001' })
+  assert.equal(params.get('version_code'), '20800')
+  assert.equal(params.get('device_platform'), 'web')
+  assert.equal(params.get('doubao_device_platform'), 'desktop')
+  assert.equal(params.get('web_platform'), 'desktop')
+  assert.equal(params.get('aid'), '1072024')
+  assert.equal(params.get('real_aid'), '1072024')
+  assert.equal(params.get('pkg_type'), 'inhouse_version')
+  assert.equal(params.get('pc_version'), '2.41.1')
+  assert.equal(params.get('doubao_pc_version'), '2.41.1')
+  assert.equal(params.get('runtime_version'), '3.50.3')
+  assert.equal(params.get('client_platform'), 'pc_client')
+  assert.equal(params.get('chromium_version'), '147.0.7727.149')
+  assert.equal(params.get('fp'), 'verify_7000000000000001')
+  assert.equal(params.get('tz_name'), Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai')
+  assert.equal(params.get('os'), process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux')
+  assert.ok(params.get('os_version') !== '')
+  assert.ok(params.get('os_arch') !== '')
+})
+
+test('createDirectAuth：无 CLI 登录态时复用 doubao auth status 的稳定设备 ID', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'doubao-direct-device-'))
+  try {
+    const auth = createDirectAuth({
+      fetchImpl: async () => { throw new Error('不应发起请求') },
+      statePath: join(dir, 'direct-auth.json'),
+      getConfig: () => ({ checkinCookie: '' }),
+      discoverCookie: async () => ({ cookie: 'sessionid=local-browser', source: '豆包工作' }),
+      loadCliSession: () => undefined,
+      queryCliDevice: () => ({ userId: '3609077808366119', deviceId: '3392414581559098' }),
+      log: { warn() {}, debug() {} },
+    })
+    const first = auth.deviceParams()
+    const second = auth.deviceParams()
+    assert.equal(first.deviceId, '3392414581559098')
+    assert.equal(first.fp, 'verify_3392414581559098')
+    assert.deepEqual(second, first, '同一会话内应复用同一个 CLI 设备')
+    assert.equal(auth.status().loggedIn, false)
+    await auth.resolveCookie()
+    assert.equal(auth.status().source, '豆包工作')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('createDirectAuth：既无 CLI 登录态也无 CLI 设备时兜底设备落盘并跨实例稳定', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'doubao-direct-fallback-device-'))
+  try {
+    const options = {
+      fetchImpl: async () => { throw new Error('不应发起请求') },
+      statePath: join(dir, 'direct-auth.json'),
+      getConfig: () => ({ checkinCookie: '' }),
+      discoverCookie: async () => undefined,
+      loadCliSession: () => undefined,
+      queryCliDevice: () => undefined,
+      log: { warn() {}, debug() {} },
+    }
+    const auth = createDirectAuth(options)
+    const first = auth.deviceParams()
+    assert.match(first.deviceId, /^7\d{15}$/)
+    assert.equal(first.fp, `verify_${first.deviceId}`)
+    assert.match(first.webId, /^76\d{17}$/)
+    assert.deepEqual(auth.deviceParams(), first, '同一实例不应每次随机')
+    const saved = JSON.parse(readFileSync(options.statePath, 'utf8'))
+    assert.equal(saved.device.deviceId, first.deviceId)
+    assert.equal(saved.device.webId, first.webId)
+    const second = createDirectAuth(options).deviceParams()
+    assert.deepEqual(second, first, '重启后应从 direct-auth.json 复用同一设备')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('createDirectClient.runTask：服务端 permission_denied 710022002 不按限流重试并给出访问拒绝说明', async () => {
+  let attempts = 0
+  const fetchImpl = async () => {
+    attempts += 1
+    return sseResponse([
+      { event: 'SSE_ACK', data: { ack_client_meta: { conversation_id: '123' } } },
+      { event: 'STREAM_ERROR', data: { error_code: 710022002, error_msg: 'Access denied.' } },
+    ])
+  }
+  const client = createDirectClient({
+    auth: { resolveCookie: async () => 'sessionid=abc', deviceParams: () => ({ deviceId: '1', webId: '2', fp: 'verify_1' }) },
+    fetchImpl,
+    rateLimitRetryDelaysMs: [1],
+    getConfig: () => ({ timeoutSeconds: 30 }),
+    log: { warn() {} },
+  })
+  const outcome = await client.runTask({ prompt: 'hi', model: 'm1', modelEntry: { id: 'm1' } })
+  assert.equal(outcome.ok, false)
+  assert.equal(attempts, 1, 'permission_denied 不应按限流重试')
+  assert.match(outcome.errors[0], /拒绝访问/)
+  assert.match(outcome.errors[0], /访问权限/)
+  assert.doesNotMatch(outcome.errors[0], /登录已失效/)
 })
 
 test('passport 签名：aid-sign / sign / qs / XOR5 编码与官方抓包一致', () => {

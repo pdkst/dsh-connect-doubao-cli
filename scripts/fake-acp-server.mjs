@@ -8,7 +8,8 @@ const logFile = process.env.FAKE_ACP_LOG ?? ''
 const log = (entry) => {
   if (logFile !== '') appendFileSync(logFile, `${JSON.stringify(entry)}\n`)
 }
-log({ type: 'argv', argv: process.argv.slice(2) })
+const argv = process.argv.slice(2)
+log({ type: 'argv', argv })
 
 process.stdin.setEncoding('utf8')
 let buf = ''
@@ -26,10 +27,18 @@ process.stdin.on('data', (c) => {
     if (m.method === 'initialize') {
       send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '0' }, agentCapabilities: {} } })
     } else if (m.method === 'session/new') {
-      send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'sess-1' } })
+      if (argv[argv.indexOf('--model') + 1] === 'unknown-model') {
+        process.stderr.write('fake-cli-diag: model unavailable\n', () => {
+          send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unknown model.' } })
+        })
+      } else {
+        send({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'sess-1' } })
+      }
     } else if (m.method === 'session/set_model') {
       if (m.params?.modelId === 'unknown-model') {
-        send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unknown model.' } })
+        process.stderr.write('fake-cli-diag: model unavailable\n', () => {
+          send({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unknown model.' } })
+        })
       } else {
         send({ jsonrpc: '2.0', id: m.id, result: {} })
       }
