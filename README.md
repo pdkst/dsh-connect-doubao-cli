@@ -76,7 +76,7 @@ dsh plugin --profile desktop remove dsh-connect-doubao-cli
 | 高级 | `maxPromptChars` | `260000` | 压平提示词上限（字符），超出时保留最新对话并截断较早历史 |
 | 高级 | `extraArgs` | `[]` | 追加给 CLI 的额外参数（高级用法，每个数组元素是一个独立参数） |
 | 高级 | `transport` | `stream-json` | 仅代理模式：与豆包 CLI 的通信通道。`stream-json` = CLI 内部执行工具、DSH 工具不可调用（默认，稳定）；`acp` = 通过 ACP 把 DSH 工具注入豆包，豆包可真正调用 DSH 工具，工具过程以思考块展示 |
-| 高级 | `toolBridgeEnabled` | `true` | 是否启用 ACP 工具桥接：直连模式带工具时走本机豆包 CLI 的 ACP Task 会话 + 原生工具调用（关闭后退回提示词 `<dsh_tool_call>` 标签协议）；代理模式 `transport=acp` 下控制是否把 DSH 工具集通过内置 stdio MCP server 注入豆包 |
+| 高级 | `toolBridgeEnabled` | `true` | 是否启用 ACP 工具桥接（仅控制是否注入 DSH 工具，开启/关闭都会解析并执行 DSH 工具）：直连模式带工具时走本机豆包 CLI 的 ACP Task 会话 + 原生函数工具调用（关闭后不注入，退回提示词 `<dsh_tool_call>` 标签协议解析执行）；代理模式 `transport=acp` 下控制是否把 DSH 工具集通过内置 stdio MCP server 注入豆包。⚠️ 直连模式开启后带工具请求会走 ACP Task 会话（豆包账单记为「DSH原生工具托管」），可能会消耗豆包账号积分，具体以豆包账单记录为准 |
 | 高级 | `toolWhitelist` | `[]` | 工具白名单：留空暴露全部 DSH 工具；非空时仅暴露列出的工具名（如 `bash`、`read`）；直连原生工具桥接与代理 ACP 通道均生效 |
 | 模型 | `hiddenModelIds` | `[]` | 在 DSH 模型选择器里隐藏的模型（匹配 id 或名称）；留空全部显示；设置页的「模型列表」可直接勾选 |
 | 模型 | `modelRefreshMinutes` | `10` | 模型目录缓存有效期（1–1440 分钟） |
