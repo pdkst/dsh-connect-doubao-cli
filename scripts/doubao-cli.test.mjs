@@ -625,7 +625,7 @@ test('停用 enableProvider 时不注册适配器', async () => {
 test('Config schema 暴露 volatile 字段、默认值与中文说明', () => {
   const fields = Config.dict
   assert.ok(fields !== undefined)
-  for (const key of ['enableProvider', 'cliPath', 'workspace', 'permissionMode', 'timeoutSeconds', 'concurrency', 'effort', 'hiddenModelIds', 'maxPromptChars', 'includeSystemPrompt', 'thinkingNarration', 'extraArgs', 'checkinEnabled', 'checkinHour', 'checkinMinute', 'checkinCookie']) {
+  for (const key of ['enableProvider', 'cliPath', 'workspace', 'permissionMode', 'timeoutSeconds', 'concurrency', 'effort', 'hiddenModelIds', 'maxPromptChars', 'includeSystemPrompt', 'thinkingNarration', 'skipAuxiliaryChat', 'extraArgs', 'checkinEnabled', 'checkinHour', 'checkinMinute', 'checkinCookie']) {
     assert.equal(fields[key]?.meta?.volatile, true, `${key} 必须是 volatile 字段`)
     assert.equal(typeof fields[key]?.meta?.description, 'string', `${key} 必须有说明文字`)
     assert.ok(fields[key].meta.description.length > 0)
@@ -640,6 +640,7 @@ test('Config schema 暴露 volatile 字段、默认值与中文说明', () => {
   assert.equal(resolved.concurrency, 1)
   assert.equal(resolved.includeSystemPrompt, true)
   assert.equal(resolved.thinkingNarration, true)
+  assert.equal(resolved.skipAuxiliaryChat, true)
   assert.deepEqual(resolved.hiddenModelIds, [])
   assert.equal(resolved.permissionMode, 'ask_risky')
   assert.equal(resolved.checkinEnabled, true)
@@ -654,6 +655,7 @@ test('normalizeConfig 会解开 volatile 活引用并支持新字段', () => {
     timeoutSeconds: { get: () => 42 },
     includeSystemPrompt: { get: () => false },
     thinkingNarration: { get: () => false },
+    skipAuxiliaryChat: { get: () => false },
     effort: { get: () => 'high' },
     hiddenModelIds: { get: () => ['9', ' m1 '] },
     extraArgs: { get: () => ['--x'] },
@@ -661,6 +663,7 @@ test('normalizeConfig 会解开 volatile 活引用并支持新字段', () => {
   assert.equal(config.timeoutSeconds, 42)
   assert.equal(config.includeSystemPrompt, false)
   assert.equal(config.thinkingNarration, false)
+  assert.equal(config.skipAuxiliaryChat, false)
   assert.equal(config.effort, 'high')
   assert.deepEqual(config.hiddenModelIds, ['9', 'm1'])
   assert.deepEqual(config.extraArgs, ['--x'])

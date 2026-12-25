@@ -128,6 +128,23 @@ function textOf(node) {
   return textOf(node.children ?? [])
 }
 
+function findButtonIn(node, label) {
+  if (node === null || node === undefined || typeof node !== 'object') return undefined
+  if (Array.isArray(node)) {
+    for (const item of node) { const hit = findButtonIn(item, label); if (hit) return hit }
+    return undefined
+  }
+  if (node.type === 'button' && (node.children ?? []).some(child => child === label)) return node
+  for (const child of node.children ?? []) { const hit = findButtonIn(child, label); if (hit) return hit }
+  return undefined
+}
+
+function switchTab(harness, label) {
+  const button = findButtonIn(harness.getTree(), label)
+  assert.ok(button, `应有「${label}」分栏页签`)
+  button.props.onClick()
+}
+
 function createScope() {
   return {
     getSnapshot: () => ({
@@ -238,16 +255,20 @@ test('设置页在 configForms 晚到时会自动重试并渲染表单', async (
   harness.unmount()
 })
 
-test('拿到 settingsScope 后表单渲染全部配置分组与当前值', () => {
+test('设置页分为账号、模型、高级三个分栏并展示当前值', () => {
   const harness = createReactHarness()
   const mod = loadClientModule(harness.React)
   const scope = createScope()
   harness.mount(mod.SettingsForm, { settingsScope: scope })
   const tree = harness.getTree()
   const text = textOf(tree)
-  assert.match(text, /基本设置/)
-  assert.match(text, /调用参数/)
-  assert.match(text, /模型目录/)
+  // 三个分栏页签都存在，默认停在「账号」
+  assert.ok(findButtonIn(tree, '账号'), '应有「账号」分栏页签')
+  assert.ok(findButtonIn(tree, '模型'), '应有「模型」分栏页签')
+  assert.ok(findButtonIn(tree, '高级'), '应有「高级」分栏页签')
+  assert.match(text, /连接模式/)
+  assert.match(text, /自动签到/)
+  assert.doesNotMatch(text, /单次任务超时（秒）/)
   assert.match(text, /即时保存并生效/)
   assert.match(text, /恢复默认值/)
   const hasSaveButton = (node) => {
@@ -257,13 +278,28 @@ test('拿到 settingsScope 后表单渲染全部配置分组与当前值', () =>
     return (node.children ?? []).some(hasSaveButton)
   }
   assert.equal(hasSaveButton(tree), false, '不应再渲染保存按钮')
-  const json = JSON.stringify(tree, (key, value) => typeof value === 'function' ? '[fn]' : value)
+  const toJson = node => JSON.stringify(node, (key, value) => typeof value === 'function' ? '[fn]' : value)
+  assert.equal(toJson(tree).includes('展示名称'), false)
+  assert.equal(toJson(tree).includes('供应商 ID'), false)
+
+  // 切到「模型」分栏：模型列表、供应商与推理、模型目录
+  switchTab(harness, '模型')
+  const modelsText = textOf(harness.getTree())
+  assert.match(modelsText, /供应商与推理/)
+  assert.match(modelsText, /模型目录/)
+  assert.equal(toJson(harness.getTree()).includes('模型列表'), true)
+  assert.doesNotMatch(modelsText, /单次任务超时（秒）/)
+
+  // 切到「高级」分栏：CLI 与调用参数、工具调用
+  switchTab(harness, '高级')
+  const advancedTree = harness.getTree()
+  const advancedText = textOf(advancedTree)
+  assert.match(advancedText, /CLI 与调用参数/)
+  assert.match(advancedText, /工具调用（ACP \/ 原生桥接）/)
+  const json = toJson(advancedTree)
   assert.equal(json.includes('单次任务超时（秒）'), true)
   assert.equal(json.includes('发送 DSH 系统提示词'), true)
   assert.equal(json.includes('显示文字思考'), true)
-  assert.equal(json.includes('展示名称'), false)
-  assert.equal(json.includes('供应商 ID'), false)
-  assert.equal(json.includes('模型列表'), true)
   assert.match(json, /"value":"120"/)
   harness.unmount()
 })
@@ -322,6 +358,7 @@ test('设置页修改模型列表后自动防抖保存 hiddenModelIds 数组（�
   const scope = createScope()
   scope.mutate = async (ops) => { mutations.push(ops); return true }
   harness.mount(mod.SettingsForm, { settingsScope: scope })
+  switchTab(harness, '模型')
   const findNode = (predicate) => {
     const walk = (node) => {
       if (node === null || node === undefined || typeof node !== 'object') return undefined
@@ -354,6 +391,7 @@ test('设置页连续修改同一字段只保存最后一次，恢复默认值�
   const scope = createScope()
   scope.mutate = async (ops) => { mutations.push(ops); return true }
   harness.mount(mod.SettingsForm, { settingsScope: scope })
+  switchTab(harness, '高级')
   const findNode = (predicate) => {
     const walk = (node) => {
       if (node === null || node === undefined || typeof node !== 'object') return undefined

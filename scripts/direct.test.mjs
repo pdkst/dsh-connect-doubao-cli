@@ -1494,6 +1494,138 @@ test('适配器：直连模式走 directRunner，思考与正文分块且不追�
   assert.equal(finish.reason.kind, 'stop')
 })
 
+test('适配器：默认跳过会话标题与时间线报告辅助对话，不调用任何普通/原生运行器', async () => {
+  const model = { id: 'm1', name: 'M1', efforts: [] }
+  let directCalls = 0
+  let nativeCalls = 0
+  let cliCalls = 0
+  let acpCalls = 0
+  const makeAdapter = (config) => createDoubaoCliAdapter({
+    getConfig: () => config,
+    getModels: () => [model],
+    findModel: id => (id === model.id ? model : undefined),
+    ensureModels: async () => {},
+    getStatus: () => ({ mode: config.mode, direct: { message: '' } }),
+    client: { async runTask() { cliCalls += 1; throw new Error('不应走 CLI') } },
+    acpRunner: { async runTask() { acpCalls += 1; throw new Error('不应走代理 ACP') } },
+    directRunner: { async runTask() { directCalls += 1; throw new Error('不应走直连普通对话') } },
+    nativeToolRunner: { async runTask() { nativeCalls += 1; throw new Error('不应走原生工具桥接') } },
+    getDisplayName: () => '豆包 CLI',
+  })
+  const directAdapter = makeAdapter(normalizeConfig({ mode: 'direct' }))
+  // 会话标题：抛错让 DSH 保留本地回退标题，不发起模型请求。
+  await assert.rejects(async () => {
+    for await (const _chunk of directAdapter.stream({
+      model: model.id,
+      purpose: 'session-title',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Generate the session title from this JSON array of human messages:\n[]' }] }],
+      signal: new AbortController().signal,
+    })) { /* 不应产出块 */ }
+  }, /purpose=session-title/)
+  // 时间线报告：本地返回满足 DSH 校验的占位 JSON，避免重复重试。
+  const timelineChunks = []
+  for await (const chunk of directAdapter.stream({
+    model: model.id,
+    purpose: 'timeline-report',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Write a Timeline report' }] }],
+    signal: new AbortController().signal,
+  })) timelineChunks.push(chunk)
+  const timelineText = timelineChunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')
+  assert.deepEqual(JSON.parse(timelineText), {
+    progress: ['已按插件设置跳过自动时间线摘要（未调用模型）。'],
+    uncertainties: [],
+    userActions: [],
+  })
+  assert.equal(timelineChunks.find(chunk => chunk.type === 'finish').reason.kind, 'stop')
+  // 代理模式下同样跳过，不调用 CLI 或代理 ACP 运行器。
+  const proxyAdapter = makeAdapter(normalizeConfig({ mode: 'proxy', transport: 'acp' }))
+  await assert.rejects(async () => {
+    for await (const _chunk of proxyAdapter.stream({
+      model: model.id,
+      purpose: 'session-title',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'title' }] }],
+      signal: new AbortController().signal,
+    })) { /* 不应产出块 */ }
+  }, /purpose=session-title/)
+  assert.equal(directCalls, 0)
+  assert.equal(nativeCalls, 0)
+  assert.equal(cliCalls, 0)
+  assert.equal(acpCalls, 0)
+})
+
+test('适配器：关闭 skipAuxiliaryChat 后标题辅助请求恢复调用普通通道', async () => {
+  const config = normalizeConfig({ mode: 'direct', skipAuxiliaryChat: false })
+  const model = { id: 'm1', name: 'M1', efforts: [] }
+  let called
+  const adapter = createDoubaoCliAdapter({
+    getConfig: () => config,
+    getModels: () => [model],
+    findModel: id => (id === model.id ? model : undefined),
+    ensureModels: async () => {},
+    getStatus: () => ({ mode: 'direct', direct: { message: '' } }),
+    client: { async runTask() { throw new Error('不应走 CLI') } },
+    directRunner: {
+      async runTask(task) {
+        called = task
+        task.onText?.('排查对话消息发送逻辑')
+        return { ok: true, text: '排查对话消息发送逻辑', errors: [], code: '', aborted: false }
+      },
+    },
+    getDisplayName: () => '豆包 CLI',
+  })
+  const chunks = []
+  for await (const chunk of adapter.stream({
+    model: model.id,
+    purpose: 'session-title',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Generate the session title' }] }],
+    signal: new AbortController().signal,
+  })) chunks.push(chunk)
+  assert.ok(called !== undefined)
+  assert.match(called.prompt, /Generate the session title/)
+  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '排查对话消息发送逻辑')
+})
+
+test('适配器：辅助请求 compaction 即使带 tools 也走普通单轮直连，不进入工具桥接或标签协议', async () => {
+  const config = normalizeConfig({ mode: 'direct', thinkingNarration: true, toolBridgeEnabled: true })
+  const model = { id: 'm1', name: 'M1', efforts: [] }
+  const tools = [{ name: 'bash', description: '执行命令', parameters: { type: 'object', properties: {} } }]
+  let directTask
+  let nativeCalls = 0
+  const adapter = createDoubaoCliAdapter({
+    getConfig: () => config,
+    getModels: () => [model],
+    findModel: id => (id === model.id ? model : undefined),
+    ensureModels: async () => {},
+    getStatus: () => ({ mode: 'direct', direct: { message: '' } }),
+    client: { async runTask() { throw new Error('不应走 CLI') } },
+    directRunner: {
+      async runTask(task) {
+        directTask = task
+        task.onText?.('压缩摘要')
+        return { ok: true, text: '压缩摘要', errors: [], code: '', aborted: false }
+      },
+    },
+    nativeToolRunner: { async runTask() { nativeCalls += 1; throw new Error('辅助请求不应进入原生工具桥接') } },
+    getDisplayName: () => '豆包 CLI',
+  })
+  const chunks = []
+  for await (const chunk of adapter.stream({
+    model: model.id,
+    purpose: 'compaction',
+    tools,
+    system: '你是助手',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '请压缩这段对话' }] }],
+    signal: new AbortController().signal,
+  })) chunks.push(chunk)
+  assert.equal(nativeCalls, 0)
+  assert.ok(directTask !== undefined)
+  assert.equal(directTask.tools, undefined)
+  assert.match(directTask.prompt, /请压缩这段对话/)
+  assert.doesNotMatch(directTask.prompt, /DSH 工具调用协议|会话模式：DSH 原生工具托管|过程说明要求/)
+  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '压缩摘要')
+  assert.equal(chunks.find(chunk => chunk.type === 'finish').reason.kind, 'stop')
+})
+
 test('直连工具协议：解析标签 JSON、流式截取与非法内容回退', () => {
   const tools = [
     { name: 'get_weather', description: '查询天气', parameters: { type: 'object', properties: { city: { type: 'string' } } } },
@@ -1577,6 +1709,51 @@ test('直连工具协议：兼容多个标签漏写闭合、JSON 粘连与前后
   tailStream.flush()
   assert.deepEqual(tailCalls, [{ name: 'read', arguments: '{"file_path":"a.txt"}' }])
   assert.equal(tailPieces.join(''), '')
+})
+
+test('直连工具协议：参数 JSON 字符串里出现标签字样不会被误当分隔符', () => {
+  const tools = [
+    { name: 'apply_patch', description: '应用补丁', parameters: { type: 'object' } },
+    { name: 'edit', description: '编辑文件', parameters: { type: 'object' } },
+    { name: 'read', description: '读取文件', parameters: { type: 'object' } },
+  ]
+  // 真实踩坑输出：编辑内容本身就是插件提示词说明，字符串值里带着 <dsh_tool_call> / </dsh_tool_call> 字样
+  const patch = '*** Begin Patch\n*** Update File: lib/config.js\n-关闭后退回提示词 <dsh_tool_call> 标签协议\n+每个标签必须带 </dsh_tool_call> 闭合\n*** End Patch\n'
+  const editArgs = {
+    file_path: 'lib/config.js',
+    old_string: '关闭后退回提示词 <dsh_tool_call> 标签协议',
+    new_string: '每个标签必须带 </dsh_tool_call> 闭合',
+  }
+  const payloads = [
+    // arguments 为对象
+    JSON.stringify({ name: 'apply_patch', arguments: { input: patch } }),
+    // arguments 为转义后的 JSON 字符串
+    JSON.stringify({ name: 'edit', arguments: JSON.stringify(editArgs) }),
+  ]
+  const text = `先改配置\n<dsh_tool_call>${payloads[0]}</dsh_tool_call>\n再改一处\n<dsh_tool_call>${payloads[1]}</dsh_tool_call>\n完成`
+
+  for (const step of [text.length, 13, 1]) {
+    const pieces = []
+    const calls = []
+    const stream = createDirectToolStream({ tools, onText: t => pieces.push(t), onToolCall: c => calls.push(c) })
+    for (let i = 0; i < text.length; i += step) stream.push(text.slice(i, i + step))
+    stream.flush()
+    assert.equal(pieces.join(''), '先改配置\n\n再改一处\n\n完成', `chunk=${step}：正文应保留且不泄漏标签`)
+    assert.equal(calls.length, 2, `chunk=${step}：两个调用都应解析出来`)
+    assert.equal(calls[0].name, 'apply_patch')
+    assert.deepEqual(JSON.parse(calls[0].arguments), { input: patch })
+    assert.equal(calls[1].name, 'edit')
+    assert.deepEqual(JSON.parse(calls[1].arguments), editArgs)
+  }
+
+  // 字符串内出现「开标签」后紧跟真正的闭合标签，也不能被截断
+  const single = `<dsh_tool_call>${JSON.stringify({ name: 'read', arguments: { file_path: 'a.txt', note: '<dsh_tool_call>' } })}</dsh_tool_call>`
+  const singleCalls = []
+  const singleStream = createDirectToolStream({ tools, onText: () => {}, onToolCall: c => singleCalls.push(c) })
+  for (const ch of single) singleStream.push(ch)
+  singleStream.flush()
+  assert.equal(singleCalls.length, 1)
+  assert.deepEqual(JSON.parse(singleCalls[0].arguments), { file_path: 'a.txt', note: '<dsh_tool_call>' })
 })
 
 test('适配器：直连模式把思考块（reasoning）里的工具调用标签也转成原生 tool-call', async () => {
@@ -1870,6 +2047,74 @@ test('适配器：直连模式关闭 toolBridgeEnabled 时退回提示词标签�
   assert.ok(directCalled !== undefined)
   assert.match(directCalled.prompt, /DSH 工具调用协议/)
   assert.equal(chunks.find(chunk => chunk.type === 'finish').reason.kind, 'stop')
+})
+
+test('适配器：关闭 toolBridgeEnabled 时参数含标签字样的工具调用仍会被执行', async () => {
+  const config = normalizeConfig({ mode: 'direct', toolBridgeEnabled: false })
+  const model = { id: 'm1', name: 'M1', efforts: [] }
+  const tools = [
+    { name: 'edit', description: '编辑文件', parameters: { type: 'object', properties: { file_path: { type: 'string' } } } },
+  ]
+  const payload = JSON.stringify({
+    name: 'edit',
+    arguments: {
+      file_path: 'lib/config.js',
+      old_string: '关闭后退回提示词 <dsh_tool_call> 标签协议',
+      new_string: '每个标签必须带 </dsh_tool_call> 闭合',
+    },
+  })
+  let nativeCalled = 0
+  let directCalled
+  const directRunner = {
+    async runTask(task) {
+      directCalled = task
+      // 模拟真实 SSE：标签被切成多段，且参数里带着字面量标签
+      task.onText?.('先改配置\n<dsh_to')
+      task.onText?.(`ol_call>${payload.slice(0, 80)}`)
+      task.onText?.(`${payload.slice(80)}</dsh_tool_call>`)
+      return { ok: true, text: '', errors: [], code: '', aborted: false }
+    },
+  }
+  const adapter = createDoubaoCliAdapter({
+    getConfig: () => config,
+    getModels: () => [model],
+    findModel: id => (id === model.id ? model : undefined),
+    ensureModels: async () => {},
+    getStatus: () => ({ mode: 'direct', direct: { message: '' } }),
+    client: { async runTask() { throw new Error('不应走 CLI') } },
+    directRunner,
+    nativeToolRunner: {
+      async runTask() {
+        nativeCalled += 1
+        return { ok: true, text: '', errors: [], code: '', aborted: false }
+      },
+    },
+    getDisplayName: () => '豆包 CLI',
+  })
+  const chunks = []
+  for await (const chunk of adapter.stream({
+    model: model.id,
+    tools,
+    messages: [{ role: 'user', content: [{ type: 'text', text: '改一下配置描述' }] }],
+    signal: new AbortController().signal,
+  })) {
+    chunks.push(chunk)
+  }
+  assert.equal(nativeCalled, 0, '关闭注入后不应启动原生工具桥接')
+  assert.ok(directCalled !== undefined, '关闭注入后仍应走普通单轮通道执行提示词标签协议')
+  assert.match(directCalled.prompt, /DSH 工具调用协议/)
+  const toolBlocks = chunks.filter(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+  assert.equal(toolBlocks.length, 1, '标签应转成 DSH 原生 tool-call，而不是显示为普通文本')
+  assert.equal(toolBlocks[0].block.name, 'edit')
+  assert.deepEqual(JSON.parse(toolBlocks[0].block.arguments), {
+    file_path: 'lib/config.js',
+    old_string: '关闭后退回提示词 <dsh_tool_call> 标签协议',
+    new_string: '每个标签必须带 </dsh_tool_call> 闭合',
+  })
+  const text = chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')
+  assert.equal(text, '先改配置\n')
+  assert.doesNotMatch(text, /dsh_tool_call/)
+  assert.equal(chunks.find(chunk => chunk.type === 'finish').reason.kind, 'tool-calls')
 })
 
 test('适配器：工具结果历史压平带工具名与失败标记', () => {
