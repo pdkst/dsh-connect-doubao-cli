@@ -16,7 +16,7 @@
 
 ## 前置条件
 
-1. DSH `0.3.0-rc.x`。
+1. DSH `0.3.0-rc.x` 或 `0.4.x`（已适配 `0.4.0-rc.1`）。
 2. **代理模式（默认）**：本机已安装豆包 CLI，且已登录：
 
 ```bash
@@ -213,6 +213,7 @@ scripts/direct.test.mjs  直连模式测试（扫码登录、模型目录解析�
 
 ## 版本记录
 
+- **0.10.0**：适配 DeepSeek Harness 0.4——`engines.dsh` 扩展为 `>=0.3.0-rc.1 <0.5.0-0`（保留 0.3.x 支持，新增 0.4.x 支持，已在 `0.4.0-rc.1` 验证）；按 0.4 的适配器/模型发现、工具执行、设置表单、WebServer 路由与客户端 slots 契约完成兼容性核对，模型供应商注册、设置页与积分角标正常工作。
 - **0.9.2**：修复 ACP 原生工具桥接中思考块出现无意义「调用工具 / 工具更新」过程卡片——新版豆包 CLI 把内置工具发现与 MCP 调度事件统一标题为「正在使用相关工具 / 已使用相关工具 / 查找合适的工具」，不再带 `mcp__` 工具名前缀；内部事件过滤规则同步覆盖这些写法，真实命令仍由 DSH 原生 tool-call 卡片展示，并补充回归用例。
 - **0.9.1**：修复偶发「请求拒绝 / Access denied」——① ACP 原生/代理通道不再在 `session/new` 后重复调用 `session/set_model`/`session/set_config_option`（`--model`/`--effort` 启动参数已生效），并保留 ACP 子进程最近 stderr 到警告日志；② 直连设备身份对齐 CLI：所有平台优先用 `doubao auth status` 的稳定 device_id，无 CLI 设备时把兜底设备落盘到 `direct-auth.json` 复用，修复 macOS 上每次请求随机 device_id/fp/web_id 的问题；③ `/chat/completion` 与 `brief_list` 的 query、UA、headers、请求体按官方 CLI 2.41.1 对齐（真实本机 os/os_version/os_arch、pc_version=2.41.1、runtime_version=3.50.3、chromium_version、tz_name、完整 UA、`w6` 模板的 `client_meta/option/general_task_param/conversation_init_ext/ext` 结构）；④ `710022002` 等 `permission_denied` 错误码识别为访问拒绝并给出说明、不按限流重试。
 - **0.9.0**：新增 README「免责声明」章节；修复直连模式原生 ACP 工具桥接「看不到思考过程和工具调用记录」——① 提示词开头加硬约束、末尾强制模型只调用 `dsh-tools` 的 MCP 工具（名称形如 `mcp__acp_*__<工具名>`）、明确禁止豆包内置 Shell/Bash/文件/联网工具，并恢复「💭」过程旁白引导（ACP Task 会话不发送 `agent_thought_chunk`），工具结果回填时附带旁白与工具要求提醒；② 若模型仍调用豆包内置工具，把其 `tool_call`/`tool_call_update` 转为 DSH 思考块里的过程卡片（过滤 MCP 内部调用事件，占位标题自动提升为具体动作描述）；③ `session/request_permission` 按服务端 `options` 动态选择 `allow_once`/`reject_once`，修复 `ask_always`/`ask_risky` 下 MCP 工具被错误拒绝的问题。

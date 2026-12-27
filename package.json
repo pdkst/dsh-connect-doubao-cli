@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-doubao-cli",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "把本机豆包 CLI（doubao）接入 DeepSeek Harness：复用 CLI 登录态与账号额度，把豆包 CLI 里的模型注册成 DSH 的 LLM 供应商。",
   "author": "pdkst.zhang",
   "license": "MIT",
@@ -27,7 +27,7 @@
     "README.md"
   ],
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+    "dsh": ">=0.3.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "bundle": {
