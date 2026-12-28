@@ -209,3 +209,31 @@ test('openAcpSession：ACP 错误时把最近 CLI stderr 交给 warn（保留 Ac
     session.close()
   }
 })
+
+test('openAcpSession：sessionCwd 只改 session/new 的 cwd，缺省时沿用 cwd', async () => {
+  await withFakeAcpLog(async (read) => {
+    const hostCwd = process.cwd()
+    const explicit = await openAcpSession({
+      command: FAKE_SERVER,
+      cwd: hostCwd,
+      sessionCwd: '/container/workspace',
+      timeoutMs: 8000,
+      log: { warn: () => {} },
+    })
+    try {
+      await explicit.start()
+    } finally {
+      explicit.close()
+    }
+    const fallback = await openAcpSession({ command: FAKE_SERVER, cwd: hostCwd, timeoutMs: 8000, log: { warn: () => {} } })
+    try {
+      await fallback.start()
+    } finally {
+      fallback.close()
+    }
+    const cwds = read()
+      .filter(entry => entry.type === 'request' && entry.method === 'session/new')
+      .map(entry => entry.params.cwd)
+    assert.deepEqual(cwds, ['/container/workspace', hostCwd])
+  })
+})
