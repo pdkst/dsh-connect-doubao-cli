@@ -66,6 +66,7 @@ dsh plugin --profile desktop remove dsh-connect-doubao-cli
 | 模型 | `enableProvider` | `true` | 是否注册模型供应商；关闭后模型选择器不再出现「豆包 CLI」分组 |
 | 高级 | `cliPath` | `''` | `doubao` 可执行文件路径或命令名；留空按 PATH 查找；修改后自动重新探测并刷新目录（代理模式必需；直连模式下仅作为模型目录回退） |
 | 高级 | `workspace` | `''` | CLI 的 `-C` 工作目录（绝对路径）；留空用 DSH 宿主进程当前目录 |
+| 高级 | `containerPathMap` | `''` | 宿主与容器路径映射，格式 `宿主前缀:容器前缀`（如 `/host/workspace:/workspace`）。豆包 CLI 跑在容器里（`cliPath` 指向 `docker exec` 包装脚本）时必填：ACP 会话 `session/new` 的 `cwd`、MCP 工具桥接脚本、桥接 unix socket 都会按这个映射换算成容器内路径；留空表示 CLI 与 DSH 共用同一文件系统 |
 | 高级 | `timeoutSeconds` | `900` | 单次 CLI 任务超时（10–3600 秒）。首版 300 秒偏短：CLI 冷启动 + 工具调用可能数分钟 |
 | 高级 | `concurrency` | `1` | 最大并发 CLI 任务数（1–8）；主回复与上下文压缩等辅助请求共用队列（会话标题、时间线报告默认本地跳过，不占队列），单账号建议保持 1 |
 | 高级 | `permissionMode` | `ask_risky` | CLI 工具审批：`ask_always` / `ask_risky` / `always_allow`；非交互模式下需要审批的动作会被自动拒绝，需要读写文件/执行命令时可改 `always_allow` |
@@ -102,6 +103,42 @@ dsh plugin --profile desktop remove dsh-connect-doubao-cli
 - **服务端访问拒绝与限流**：服务端返回 `710022002` 等 CLI 归类为 `permission_denied` 的错误码或 HTTP 403 时，直连会明确提示「拒绝访问/访问权限」且不按限流重试（登录失效、限流另有独立识别）。SSE 返回 `extra.decision`（`from: shark_admin`、`type: verify`，如 `subtype: semantic_reasoning`）时识别为服务端风控验证，不自动重试，提示先在豆包网页/客户端完成验证或重新扫码登录；其余错误码 `710022004`、`710012007`、「当前服务访问频繁，请稍后重试」或 HTTP 429 识别为服务端频率限制：本轮尚无输出（正文/思考）会按 5 秒、15 秒、30 秒自动重试（若响应头带 `Retry-After` 则至少等待该时长），重试期间在对话里显示进度；仍失败时同一客户端的后续请求（含关闭 `skipAuxiliaryChat` 后恢复的标题生成、时间线摘要等旁路调用）先等待 15 秒冷却，并提示稍等 30 秒–几分钟或切换其他模型。压平历史时若提示词超过 12 万字符，会把较早的工具结果压缩为头尾摘录（保留最近 3 条完整），减少长工具链每轮重复发送的 token。DSH 触发模型发现时复用模型目录缓存（有效期 `modelRefreshMinutes`），不重复请求 `brief_list`，减少触发限流的概率。
 - **DSH 辅助调用**：DSH 的会话标题生成（`options.purpose = session-title`）与时间线报告（`timeline-report`）属于纯信息展示类辅助调用，默认由插件本地跳过（`skipAuxiliaryChat=true`），不再占用普通对话请求或并发队列；需要关闭时可在设置页取消勾选。上下文压缩（`compaction`）与自动权限审查（`auto-review`）仍走普通单轮通道，但不会被误带入 ACP 原生工具桥接或工具标签协议。设置页的「测试直连」按钮属于手动测试，仍会发送一条普通对话。
 - **与代理模式的区别**：普通对话下直连模式不启动 CLI 子进程、无 CLI 冷启动延迟；带 DSH 工具时直连模式会按需启动本机豆包 CLI 的 ACP Task 会话（原生 function calling，真正调用 DSH 工具）；豆包服务端自带的搜索/记忆若被触发仍由服务端执行并只在过程块展示。需要 CLI 自带工具或 ACP 工具桥接时请用代理模式（`stream-json` / `acp`）。
+
+## 豆包 CLI 跑在容器里（可选）
+
+如果 `doubao` 装在容器里、宿主只通过 `docker exec` 调用它（`cliPath` 指向类似下面的包装脚本），
+而容器的挂载里**没有** `~/.dsh`、`/tmp` 等宿主目录，那么 ACP 通道需要的三样东西都会失效，
+`session/new` 直接返回 `ACP -32603: INVALID_ARGUMENT`：
+
+```sh
+#!/usr/bin/env bash
+# 宿主侧包装：把参数里的宿主路径换成容器内路径后 docker exec 进去
+exec docker exec -i -w /workspace "$CONTAINER" doubao "$@"
+```
+
+| 东西 | 原来的宿主路径 | 容器里的问题 |
+| --- | --- | --- |
+| `session/new` 的 `cwd` | DSH 进程当前目录（如 `/home/me`） | 容器内不存在 → `INVALID_ARGUMENT` |
+| MCP 桥接脚本 | `<插件目录>/lib/mcp-stdio-server.js`（在 `~/.dsh` 下） | 不可见 |
+| 桥接 unix socket | `os.tmpdir()` 下的 `dsh-doubao-tools-*.sock` | 不可见 |
+
+填写 `containerPathMap` 即可（以「宿主 `/data/workspace` 挂成容器 `/workspace`」为例）：
+
+```yaml
+- id: dsh-connect-doubao-cli
+  config:
+    mode: direct
+    cliPath: /home/me/.dsh/tools/doubao-docker.sh
+    workspace: /data/workspace
+    containerPathMap: "/data/workspace:/workspace"
+```
+
+- `workspace` 是**宿主**路径（子进程从这里 spawn），`session/new` 里发出去的是按映射换算后的容器路径。
+- 插件会把 `mcp-stdio-server.js` 复制到 `<宿主前缀>/tmp/dsh-doubao-bridge/`（容器侧
+  `/workspace/tmp/dsh-doubao-bridge/`，需要该挂载可写），每轮的桥接 socket 也建在这个目录里，用完即删。
+- 只支持**一对**前缀映射；用到多个挂载时需要把它们的共同父目录作为宿主前缀。
+- 代理模式的 `stream-json` 通道与模型目录探测走 CLI 命令行参数，仍由 `cliPath` 包装脚本负责换算参数里的路径。
+- 保持留空即与原行为完全一致（不映射）。
 
 ## 诊断
 

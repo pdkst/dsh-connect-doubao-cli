@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterTools, handleBridgeRequest, normalizeExecutionResult, createToolBridge, buildMcpServerEnv } from '../lib/tool-bridge.js'
+import {
+  filterTools, handleBridgeRequest, normalizeExecutionResult, createToolBridge, buildMcpServerEnv,
+  parseContainerPathMap, toContainerPath, prepareContainerBridge,
+} from '../lib/tool-bridge.js'
 
 const SCHEMAS = [
   { name: 'bash', description: '执行命令', parameters: { type: 'object', properties: { command: { type: 'string' } } } },
@@ -110,5 +113,49 @@ test('createToolBridge：socket 端到端 tools/list 与 tools/call', async () =
     assert.equal(reply.result.content[0].text, 'ran bash 1')
   } finally {
     bridge.close()
+  }
+})
+
+test('parseContainerPathMap：宿主前缀:容器前缀（支持 = 分隔、忽略尾斜杠、非法值返回 undefined）', () => {
+  assert.deepEqual(parseContainerPathMap('/vol1/1000/workspace:/workspace'), { hostPrefix: '/vol1/1000/workspace', containerPrefix: '/workspace' })
+  assert.deepEqual(parseContainerPathMap('/data/=/var/data/'), { hostPrefix: '/data', containerPrefix: '/var/data' })
+  assert.equal(parseContainerPathMap(''), undefined)
+  assert.equal(parseContainerPathMap('   '), undefined)
+  assert.equal(parseContainerPathMap('relative:/workspace'), undefined)
+  assert.equal(parseContainerPathMap('/only-one-side'), undefined)
+  assert.equal(parseContainerPathMap(null), undefined)
+})
+
+test('toContainerPath：只替换映射前缀，前缀外与未配置映射保持原样', () => {
+  const map = parseContainerPathMap('/vol1/1000/workspace:/workspace')
+  assert.equal(toContainerPath('/vol1/1000/workspace/tmp/a.js', map), '/workspace/tmp/a.js')
+  assert.equal(toContainerPath('/vol1/1000/workspace', map), '/workspace')
+  assert.equal(toContainerPath('/home/me/.dsh/x.js', map), '/home/me/.dsh/x.js')
+  assert.equal(toContainerPath('/vol1/1000/workspace2/x', map), '/vol1/1000/workspace2/x')
+  assert.equal(toContainerPath('/vol1/1000/workspace/x', undefined), '/vol1/1000/workspace/x')
+})
+
+test('prepareContainerBridge：脚本复制到共享目录并按需刷新，socket 走共享目录', async () => {
+  const { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-bridge-'))
+  const source = join(dir, 'mcp-stdio-server.js')
+  writeFileSync(source, '// v1\n')
+  const map = { hostPrefix: join(dir, 'shared'), containerPrefix: '/container' }
+  try {
+    const first = prepareContainerBridge(map, source)
+    const copied = join(first.hostDir, 'mcp-stdio-server.js')
+    assert.equal(readFileSync(copied, 'utf8'), '// v1\n')
+    assert.equal(first.containerScript, `/container/tmp/dsh-doubao-bridge/mcp-stdio-server.js`)
+    assert.ok(first.socketPath.startsWith(join(map.hostPrefix, 'tmp', 'dsh-doubao-bridge')))
+    assert.equal(first.containerSocketPath, toContainerPath(first.socketPath, map))
+    // 源文件更新后再次调用会刷新副本
+    writeFileSync(source, '// v2\n')
+    prepareContainerBridge(map, source)
+    assert.equal(readFileSync(copied, 'utf8'), '// v2\n')
+    assert.ok(existsSync(copied))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })
