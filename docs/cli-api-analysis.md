@@ -1,6 +1,6 @@
 # 豆包 CLI API 逆向分析
 
-> 对象：本机安装的 `doubao` CLI **v2.41.1**（`@bytedance/doubao-cli`，app build `20800`）
+> 对象：本机安装的 `doubao` CLI **v2.42.1**（`@bytedance/doubao-cli`，app build `20800`；2026-12-28 对照 2.41.1 → 2.42.1 更新，差异见第 10 节）
 > 方法：还原 `doubao.exe` 附带的三份 JS bundle + 原生二进制字符串 + 实测本机登录态请求（`brief_list.json`）。
 > 用途：理解官方 CLI 的接口协议与参数逻辑，对照本插件 `lib/direct-api.js` 的直连实现。
 
@@ -35,8 +35,8 @@
 | `language` | `zh-CN→zh`、`zh-TW→zh-Hant`、`th→th-TH`、`ms→ms-MY`（其它原样） |
 | `region` | `"CN"` |
 | `runtime` | `"web"`（`Aq.web`） |
-| `pc_version` | 从 UA `DoubaoCli/x.y.z` 正则提取，主版本 < 2 时返回 `""`；否则取前三段（实测 `2.41.1`） |
-| `runtime_version` | `"3.50.3"` |
+| `pc_version` | 从 UA `DoubaoCli/x.y.z` 正则提取，主版本 < 2 时返回 `""`；否则取前三段（2.42.1 的 UA 提取到 `2.42.1`） |
+| `runtime_version` | `"3.51.0"` |
 | `chromium_version` / `channel` | 本地构建信息（可能为空） |
 
 ### 1.2 `getCommonParams()`（FlowAPI / IM / SSE 实际下发的 query）
@@ -52,11 +52,11 @@ os=Windows[ &os_version=&os_arch=]
 aid=1072024  real_aid=1072024
 pkg_type=inhouse_version
 device_id=<deviceId>
-pc_version=2.41.1  doubao_pc_version=2.41.1
+pc_version=2.42.1  doubao_pc_version=2.42.1
 region=CN  sys_region=CN  samantha_web=1
 web_platform=desktop
 use-olympus-account=1
-runtime=web  runtime_version=3.50.3  client_platform=pc_client
+runtime=web  runtime_version=3.51.0  client_platform=pc_client
 chromium_version=...  channel=...
 fp=verify_<deviceId>
 ```
@@ -65,7 +65,7 @@ fp=verify_<deviceId>
 - **实测关键点**：`pc_version` 决定 `brief_list` 是否下发 `action_type=11` 的模型菜单：
   - 不传 / `""` / `1.0.0.228` / `2.0.0` → 只返回 10 个无关 entry，**没有模型菜单**
   - `2.41.1` / `2.50.0` / `3.0.0` / `3.36.0` / `3.50.3` → 返回 `action_type=11`、`action_bar_key=coco_deep_thinking`、`switch_type=1`
-  - 本插件当前 `pc_version=3.36.0` 可用；若改为 CLI 风格参数，务必保留 ≥2.x 的 `pc_version`。
+  - 本插件当前使用 `pc_version=2.42.1`；若改为 CLI 风格参数，务必保留 ≥2.x 的 `pc_version`。
 
 ### 1.3 请求头
 
@@ -198,6 +198,12 @@ CLI 的 `writeSSE*` 状态机负责把这些 patch 合并成完整 message 列�
 | `POST /alice/generaltask/terminate` | `{thread_id}` | 终止子任务线程 |
 | `POST /alice/office/tool_local/upload_ask_human_result` | `{sandbox_id?, ask_human_result:{tool_call_id, InteractionAsk:{interaction_ask_block_json}}}` | 本地人工询问结果回传 |
 | `POST /alice/office/tool_local/upload_ask_human_warn_result` | `{callback_id, scene, params}` | 本地人工询问拒绝/告警回传 |
+| `POST /chat/completion/action` | 与 `/chat/completion` 同构（`composeActionBody` 复用 `WJ` 消息对象），例：`messages[0].ext.general_task_param = "{\"action\":5,\"goal_param\":{\"goal_id\":\"…\",\"operation\":4}}"` | **2.42.1 新增**：目标（`/goal`）控制通道；`data.result`：`1`=已执行、`2`=需要续流（`need_sse` + `reply_unique_key`）、`4`=回退新建 |
+| `POST /alice/generaltask/batch_get_goal_info` | `{goal_id:[…]}` | **2.42.1 新增**：批量查目标信息（`data.result`、`failed_id`、`goal_info`） |
+| `POST /alice/job_cron/list` | `{size:100, sort_order:1, include_lark_event_jobs:true, cursor?}` | **2.42.1 新增**：定时/事件任务列表（`jobs[]`：`job_type` 1/3、`job_id`、`status`：running 0 / paused 1 / finished 2） |
+| `POST /alice/job_cron/{get,update,delete,pause,resume,run}` | `{job_id, job_type}`（`update` 另带 job 字段） | **2.42.1 新增**：自动任务管理（`/schedule` 命令） |
+| `POST /alice/job_cron/schedule/parse` | `{job_id, job_type:1, custom_schedule_prompt, timezone}` | **2.42.1 新增**：自然语言时间 → `{schedule, parse_token}` |
+| `POST /alice/notify/event_report` | `{event_id, rule_id, params, client_info}` | **2.42.1 新增**：通知事件上报（`EventReport`） |
 
 ### 3.3 WebSocket 通知（`/alice/user/launch` → WS）
 
@@ -213,7 +219,7 @@ CLI 的 `writeSSE*` 状态机负责把这些 patch 合并成完整 message 列�
 ### 3.4 原生层（`doubao.exe`）接口
 
 - 登录（Passport）：
-  - `https://accounts.doubao.com/passport/web/get_qrcode/`（获取二维码；CLI 参数：`aid=1072024`、`did/device_id/iid`、`version_code=2.41.1`、`passport_jssdk_version=5.4.1`、`passport_jssdk_type=lite`、`device_platform=desktop`、`next` + `ts/sign/qs`，UA `DoubaoCli/3.50.3`、`x-tt-passport-aid-sign`）
+  - `https://accounts.doubao.com/passport/web/get_qrcode/`（获取二维码；CLI 参数：`aid=1072024`、`did/device_id/iid`、`version_code=2.42.1`、`passport_jssdk_version=5.4.1`、`passport_jssdk_type=lite`、`device_platform=desktop`、`next` + `ts/sign/qs`，UA `DoubaoCli/3.51.0`、`x-tt-passport-aid-sign`）
   - `https://accounts.doubao.com/passport/web/check_qrconnect/`（轮询扫码结果；在以上参数基础上加 `token`，同样需带 `next`；取码/轮询请求不能回传 `passport_csrf_token` 等 Cookie，否则返回 `error_code=2035`「非法请求」）
   - `https://accounts.doubao.com/passport/web/logout/`
   - `https://accounts.doubao.com/passport/account/info/v2/?account_sdk_source=web&sdk_version=2.2.11-doubao.0`
@@ -367,8 +373,8 @@ conversation_init_ext: JSON.stringify({ agent_task_param: "<同上结构>" })   
 | --- | --- | --- | --- |
 | baseURL / botId / aid | `https://www.doubao.com` / `7338286299411103781` / `1072024` | 登录 passport 原用网页 `497858`；`/chat/completion` 曾也用 `497858`（网页 aid + 浏览器指纹） | 已修正：`/chat/completion` 改用 CLI 的 `aid=1072024`；扫码登录/轮询也已对齐 CLI（`aid=1072024`、desktop、SDK 5.4.1 lite、`did/iid`、`next`），`brief_list` 仍用网页 `aid=497858`。web aid 重复请求会触发 `shark_admin` 风控验证（表现为 710022004 `rate limited`） |
 | 登录态存储 | `%LOCALAPPDATA%\doubao_cli\doubao-cli-pc-login\<user_id>\session`：`DCSW1` 魔数 + DPAPI（entropy 为 `{"aid":"1072024","did":"…","environment":"production","format":1,"iid":"","product":"doubao-cli","scope":"doubao-cli-pc-login","user_id":"…"}`）+ 小端对齐二进制 Cookie 存储 | 直连原只读 `direct-auth.json`/浏览器 Cookie，不复用 CLI 登录态 | 已修正：`lib/cli-session.js` 只读解密并解析 CLI 会话 Cookie；存在 CLI 登录态时优先复用其 Cookie 与 `did` |
-| 公共 query | `runtime=web`、`runtime_version=3.50.3`、`web_platform=desktop`、`doubao_device_platform=desktop`、`pkg_type=inhouse_version`、`pc_version`(UA 前三段)、`client_platform=pc_client`、`fp=verify_<id>` | `/chat/completion` 曾用 `web_platform=browser`、`doubao_device_platform=web`、`pkg_type=release_version`、`pc_version=3.36.0`、额外 `web_id/tea_uuid/tz_name/web_tab_id` | 已修正：`/chat/completion` 对齐 CLI 参数（`device_platform=web`、`doubao_device_platform=desktop`、`web_platform=desktop`、`pkg_type=inhouse_version`、`pc_version/doubao_pc_version/runtime_version=3.50.3`、`client_platform=pc_client`、`fp=verify_<deviceId>`）；`brief_list` 仍用网页参数 |
-| 请求头 | 仅 `Content-Type: application/json; encoding=utf-8`、`Agw-Js-Conv: str`、桌面端 UA `DoubaoCli/3.50.3`（Cookie 由原生 Jar 注入） | `/chat/completion` 曾带浏览器 UA、`origin`、`referer`、`x-tt-passport-csrf-token` | 已修正：`/chat/completion` 对齐 CLI 请求头（`user-agent: DoubaoCli/3.50.3`+cookie）；网页指纹 + web aid 会触发 shark_admin 风控验证 |
+| 公共 query | `runtime=web`、`runtime_version=3.51.0`、`web_platform=desktop`、`doubao_device_platform=desktop`、`pkg_type=inhouse_version`、`pc_version`(UA 前三段)、`client_platform=pc_client`、`fp=verify_<id>` | `/chat/completion` 曾用 `web_platform=browser`、`doubao_device_platform=web`、`pkg_type=release_version`、`pc_version=3.36.0`、额外 `web_id/tea_uuid/tz_name/web_tab_id` | 已修正：`/chat/completion` 对齐 CLI 参数（`device_platform=web`、`doubao_device_platform=desktop`、`web_platform=desktop`、`pkg_type=inhouse_version`、`pc_version/doubao_pc_version=2.42.1`、`runtime_version=3.51.0`、`client_platform=pc_client`、`fp=verify_<deviceId>`）；`brief_list` 仍用网页参数 |
+| 请求头 | 仅 `Content-Type: application/json; encoding=utf-8`、`Agw-Js-Conv: str`、桌面端 UA `DoubaoCli/2.42.1`（Cookie 由原生 Jar 注入） | `/chat/completion` 曾带浏览器 UA、`origin`、`referer`、`x-tt-passport-csrf-token` | 已修正：`/chat/completion` 对齐 CLI 请求头（`user-agent: DoubaoCli/2.42.1`+cookie）；网页指纹 + web aid 会触发 shark_admin 风控验证 |
 | 模型默认项 | `switch_memory_v2.default_select_model_by_mode_id[modeId]` → mode.default_model → 第一个 | 已修正：按 CLI 链路取默认模型，旧字段 `menu.*` 仅作兼容兜底 | 已对齐 |
 | 默认推理强度 | `default_reasoning_effort`（会话记忆）或 `default_level` 归一化，兜底第一个可选档位 | 已修正：优先会话记住的 `default_reasoning_effort`（可选时），否则 `default_level`，再兜底首档 | 已对齐 |
 | 模型过滤 | `use_mode_model_list===true` 时不过滤 `support_models` | 已修正：`use_mode_model_list===true` 直接用模式自带 `model_list` 且不再按 `support_models` 过滤 | 已对齐 |
@@ -384,4 +390,35 @@ conversation_init_ext: JSON.stringify({ agent_task_param: "<同上结构>" })   
 
 - 反编译中间产物（临时）：`%TEMP%\doubao-cli-reverse\`（`chat.pretty.js`、`router.pretty.js`、`moa.pretty.js`、`brief_list.json`）
 - 原始 bundle：`%LOCALAPPDATA%\doubao_cli\app\current\resources\js_app\entry-{cli-chat,cli-router,moa}\main.js`
-- 实测：`brief_list` 在 `pc_version=2.41.1` 下返回 `action_type=11` 菜单，`mode 3(Work)` 21 个模型，`switch_memory_v2.default_select_model_by_mode_id={"1":{"item_id":"0","model_item_key":"0"},"3":{"item_id":"9","model_item_key":"9"}}`。
+- 实测（CLI 2.41.1 时）：`brief_list` 在 `pc_version=2.41.1` 下返回 `action_type=11` 菜单，`mode 3(Work)` 21 个模型，`switch_memory_v2.default_select_model_by_mode_id={"1":{"item_id":"0","model_item_key":"0"},"3":{"item_id":"9","model_item_key":"9"}}`。
+
+---
+
+## 10. 2.42.1（2026-12-25）相对 2.41.1 的变动
+
+> 2026-12-28 对比 2.41.1 与 2.42.1 安装包的 `resources/js_app/entry-{cli-chat,cli-router,moa}/main.js` 与原生 `doubao` 二进制得出。
+
+**结论：登录接口、`/chat/completion` 既有协议均无变动；只有常量取值变化 + 新增接口（目标模式 / 定时任务）。**
+
+### 10.1 常量取值
+
+| 项 | 2.41.1 | 2.42.1 |
+| --- | --- | --- |
+| `pc_version` / `doubao_pc_version`（UA `DoubaoCli/x.y.z`） | `2.41.1` | **`2.42.1`** |
+| `runtime_version`（UniParams / `getCommonParams`） | `3.50.3` | **`3.51.0`** |
+| moa `commonContext.web_package_version` | `3.50.3` | `3.51.0` |
+| 扫码登录 UA（`get_qrcode` / `check_qrconnect` / 回调页，随 runtime_version 走） | `DoubaoCli/3.50.3` | `DoubaoCli/3.51.0` |
+| 登录 passport 参数 `version_code`（= CLI 版本） | `2.41.1` | `2.42.1` |
+| `version_code`（UniParams / 公共 query，app build） | `20800` | `20800`（未变） |
+| `chromium_version` | `147.0.7727.149` | `147.0.7727.149`（未变） |
+
+### 10.2 新增接口（全部为新增，无删除、无改路径）
+
+见 3.2 表格末尾带「2.42.1 新增」标记的行：`/chat/completion/action`、`/alice/generaltask/batch_get_goal_info`、`/alice/job_cron/*`（`list`/`get`/`update`/`delete`/`pause`/`resume`/`run`/`schedule/parse`）、`/alice/notify/event_report`。原生侧只新增监控域名 `https://pc-mon.zijieapi.com`。
+
+### 10.3 未变部分（逐项核对）
+
+- **登录**：`get_qrcode` / `check_qrconnect` / `logout` / `account/info/v2` / `security_token_beat` / `device_register` / `ttwid` 端点与参数（`passport_jssdk_version=5.4.1`、`passport_jssdk_type=lite`、`sdk_version=2.2.11-doubao.0`、`account_sdk_source=web`）、`x-tt-passport-csrf-token` / `x-tt-passport-aid-sign` 头、appKey 常量、macOS `DCSM1` 会话文件格式均未变。
+- **`/chat/completion`**：请求体构造（`client_meta` / `messages` / `option` / `user_context` / `ext`）、`tz_name`、请求头、`/chat/async/chunk_stream`、错误码集合（44 个十六进制码）、重试常量、`x-tt-flow-login` / `x-tt-agw-login` 判定、公共参数集合均未变（仅 `runtime_version` 取值变化）。
+- **`brief_list`**：路径、body `{bot_id, language_code:"en"}` 与响应解析逻辑未变。
+- CLI 帮助/报错文案改为从 `resources/locales/cli_strings_{zh-CN,en-US}.pak` 加载（不再内嵌二进制），与接口无关。
